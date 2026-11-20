@@ -1,0 +1,6 @@
+{
+  "name": "TenderScope",
+  "description": "International B2B SaaS platform for intelligent tender, RFP, and DCE analysis across commercial, financial, technical, legal, timeline, and Go/No-Go strategy axes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
