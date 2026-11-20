@@ -4,20 +4,23 @@ import {
   Building2,
   FileText,
   Loader2,
+  Lock,
   UploadCloud,
   X,
 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { SAMPLE_TENDERS } from '../data/demoData';
 import { getT } from '../i18n/translations';
-import { AIProviderId, CompanyProfile, Language, TenderAnalysis } from '../types/tender';
+import { AIProviderId, CompanyProfile, Language, TenderAnalysis, UserAccount } from '../types/tender';
 
 interface UploadDashboardProps {
   lang: Language;
   companyProfile: CompanyProfile;
   authToken: string;
+  quotaExhausted: boolean;
+  onOpenPaywall: () => void;
   onEditProfile: () => void;
-  onAnalysisComplete: (analysis: TenderAnalysis) => void;
+  onAnalysisComplete: (analysis: TenderAnalysis, updatedUser?: UserAccount) => void;
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -34,6 +37,8 @@ export const UploadDashboard: React.FC<UploadDashboardProps> = ({
   lang,
   companyProfile,
   authToken,
+  quotaExhausted,
+  onOpenPaywall,
   onEditProfile,
   onAnalysisComplete,
 }) => {
@@ -119,6 +124,10 @@ export const UploadDashboard: React.FC<UploadDashboardProps> = ({
 
   const handleAnalyze = async () => {
     setErrorMsg(null);
+    if (quotaExhausted) {
+      onOpenPaywall();
+      return;
+    }
     if (!tenderText.trim() && !selectedFile) {
       setErrorMsg(t.upload.errorMissingInput);
       return;
@@ -148,11 +157,26 @@ export const UploadDashboard: React.FC<UploadDashboardProps> = ({
       });
 
       const rawBody = await response.text();
-      let payload: { analysis?: TenderAnalysis; error?: string } = {};
+      let payload: {
+        analysis?: TenderAnalysis;
+        user?: UserAccount;
+        code?: string;
+        error?: string;
+      } = {};
       try {
-        payload = JSON.parse(rawBody) as { analysis?: TenderAnalysis; error?: string };
+        payload = JSON.parse(rawBody) as {
+          analysis?: TenderAnalysis;
+          user?: UserAccount;
+          code?: string;
+          error?: string;
+        };
       } catch {
         payload = {};
+      }
+
+      if (response.status === 403 && payload.code === 'QUOTA_EXCEEDED') {
+        onOpenPaywall();
+        return;
       }
 
       if (!response.ok || !payload.analysis) {
@@ -164,7 +188,7 @@ export const UploadDashboard: React.FC<UploadDashboardProps> = ({
         );
       }
 
-      onAnalysisComplete(payload.analysis);
+      onAnalysisComplete(payload.analysis, payload.user);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unexpected analysis error.';
       if (msg === 'Failed to fetch') {
@@ -420,10 +444,19 @@ export const UploadDashboard: React.FC<UploadDashboardProps> = ({
           <button
             type="button"
             onClick={handleAnalyze}
-            disabled={analyzing || parsingFile}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E3A8A] text-white text-sm font-semibold hover:bg-blue-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            disabled={analyzing || parsingFile || quotaExhausted}
+            className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              quotaExhausted
+                ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                : 'bg-[#1E3A8A] text-white hover:bg-blue-900 disabled:opacity-60'
+            }`}
           >
-            {analyzing ? (
+            {quotaExhausted ? (
+              <>
+                <Lock className="h-4 w-4" />
+                <span>{t.upload.quotaBlockedBtn}</span>
+              </>
+            ) : analyzing ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>{t.upload.analyzingTitle}</span>
@@ -436,6 +469,22 @@ export const UploadDashboard: React.FC<UploadDashboardProps> = ({
             )}
           </button>
         </div>
+
+        {quotaExhausted && (
+          <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-amber-900 text-xs sm:text-sm">
+              <Lock className="h-4 w-4 text-amber-700 mt-0.5 shrink-0" />
+              <span>{t.upload.quotaBlockedNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenPaywall}
+              className="px-3.5 py-1.5 rounded-lg bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              {t.upload.quotaBlockedAction}
+            </button>
+          </div>
+        )}
 
         {provider === 'mistral' && (
           <p className="text-xs text-slate-500">{t.upload.providerMistralNote}</p>

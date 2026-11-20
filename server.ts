@@ -6,17 +6,27 @@ import { getAIProvider } from './server/aiProviders.ts';
 import {
   addUserAnalysis,
   authenticateUser,
+  createProformaRequest,
   createSessionToken,
   deleteUserAnalysis,
   findUserById,
   getDemoUser,
+  getUserQuotaStatus,
+  redeemPromoCode,
   registerUser,
   sanitizeUser,
   updateUserCompanyProfile,
   updateUserPlan,
   verifySessionToken,
 } from './server/store.ts';
-import type { AIProviderId, CompanyProfile, Language, PlanId } from './src/types/tender.ts';
+import type {
+  AIProviderId,
+  BillingCadence,
+  CompanyProfile,
+  Currency,
+  Language,
+  PlanId,
+} from './src/types/tender.ts';
 
 async function extractTextFromPdfBuffer(buffer: Buffer): Promise<string> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -181,6 +191,62 @@ async function startServer() {
     res.json({ user: sanitizeUser(updated) });
   });
 
+  app.post('/api/billing/redeem-code', (req: Request, res: Response) => {
+    const user = getRequestUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const { code } = req.body as { code?: string };
+    if (!code || !code.trim()) {
+      res.status(400).json({ error: 'Activation code is required.' });
+      return;
+    }
+    const result = redeemPromoCode(user.id, code);
+    if (result.error || !result.user) {
+      res.status(400).json({ error: 'Invalid activation code.' });
+      return;
+    }
+    res.json({
+      user: sanitizeUser(result.user),
+      activatedPlan: result.activatedPlan,
+    });
+  });
+
+  app.post('/api/billing/proforma-request', (req: Request, res: Response) => {
+    const user = getRequestUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const { companyName, email, phone, plan, cadence, currency, notes } = req.body as {
+      companyName?: string;
+      email?: string;
+      phone?: string;
+      plan?: Exclude<PlanId, 'free_trial'>;
+      cadence?: BillingCadence;
+      currency?: Currency;
+      notes?: string;
+    };
+    if (!companyName?.trim() || !email?.trim() || !phone?.trim()) {
+      res.status(400).json({ error: 'Company name, email, and phone are required.' });
+      return;
+    }
+    const resolvedPlan: Exclude<PlanId, 'free_trial'> =
+      plan === 'enterprise' ? 'enterprise' : 'pro';
+    const proforma = createProformaRequest({
+      userId: user.id,
+      companyName,
+      email,
+      phone,
+      plan: resolvedPlan,
+      cadence: cadence === 'monthly' ? 'monthly' : 'annual',
+      currency: currency === 'USD' ? 'USD' : 'EUR',
+      notes,
+    });
+    res.status(201).json({ proforma });
+  });
+
   app.get('/api/analyses', (req: Request, res: Response) => {
     const user = getRequestUser(req);
     if (!user) {
@@ -251,6 +317,18 @@ async function startServer() {
       const user = getRequestUser(req);
       if (!user) {
         res.status(401).json({ error: 'Authentication required to run an analysis.' });
+        return;
+      }
+
+      const quota = getUserQuotaStatus(user);
+      if (quota.exhausted) {
+        res.status(403).json({
+          code: 'QUOTA_EXCEEDED',
+          error:
+            user.plan === 'free_trial'
+              ? 'Free trial limit reached (2 analyses). Upgrade to Pro or Enterprise to continue.'
+              : 'Monthly analysis limit reached (30 analyses). Upgrade to Enterprise for unlimited analyses.',
+        });
         return;
       }
 

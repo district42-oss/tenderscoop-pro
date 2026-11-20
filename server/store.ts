@@ -2,7 +2,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_COMPANY_PROFILE, DEMO_ANALYSES } from '../src/data/demoData.ts';
-import type { CompanyProfile, PlanId, TenderAnalysis, UserAccount } from '../src/types/tender.ts';
+import type {
+  BillingCadence,
+  CompanyProfile,
+  Currency,
+  PlanId,
+  ProformaRequest,
+  TenderAnalysis,
+  UserAccount,
+} from '../src/types/tender.ts';
 
 export interface StoredUser {
   id: string;
@@ -21,6 +29,7 @@ export interface StoredUser {
 
 interface StoreData {
   users: StoredUser[];
+  proformaRequests?: ProformaRequest[];
 }
 
 function resolveDataDir(): string {
@@ -65,9 +74,9 @@ function buildDemoUser(): StoredUser {
     name: 'Marc Delacroix',
     email: 'marc.delacroix@nexora-group.eu',
     role: 'Directeur Bid Management / VP Proposals',
-    plan: 'pro',
+    plan: 'free_trial',
     avatarUrl: '/src/assets/images/avatar_executive_user_1795182415874.jpg',
-    analysesUsedThisMonth: 3,
+    analysesUsedThisMonth: 0,
     passwordHash: hash,
     passwordSalt: salt,
     companyProfile: DEFAULT_COMPANY_PROFILE,
@@ -81,7 +90,7 @@ function loadStore(): StoreData {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   if (!fs.existsSync(STORE_FILE)) {
-    const initial: StoreData = { users: [buildDemoUser()] };
+    const initial: StoreData = { users: [buildDemoUser()], proformaRequests: [] };
     fs.writeFileSync(STORE_FILE, JSON.stringify(initial, null, 2), 'utf-8');
     return initial;
   }
@@ -89,13 +98,16 @@ function loadStore(): StoreData {
     const raw = fs.readFileSync(STORE_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as StoreData;
     if (!parsed.users || !Array.isArray(parsed.users) || parsed.users.length === 0) {
-      const initial: StoreData = { users: [buildDemoUser()] };
+      const initial: StoreData = { users: [buildDemoUser()], proformaRequests: [] };
       fs.writeFileSync(STORE_FILE, JSON.stringify(initial, null, 2), 'utf-8');
       return initial;
     }
+    if (!Array.isArray(parsed.proformaRequests)) {
+      parsed.proformaRequests = [];
+    }
     return parsed;
   } catch {
-    const initial: StoreData = { users: [buildDemoUser()] };
+    const initial: StoreData = { users: [buildDemoUser()], proformaRequests: [] };
     fs.writeFileSync(STORE_FILE, JSON.stringify(initial, null, 2), 'utf-8');
     return initial;
   }
@@ -256,4 +268,78 @@ export function deleteUserAnalysis(userId: string, analysisId: string): boolean 
   if (store.users[idx].analyses.length === before) return false;
   saveStore(store);
   return true;
+}
+
+export function getUserQuotaStatus(user: StoredUser): {
+  limit: number | null;
+  used: number;
+  remaining: number | null;
+  exhausted: boolean;
+} {
+  const limit = user.plan === 'free_trial' ? 2 : user.plan === 'pro' ? 30 : null;
+  const used = user.analysesUsedThisMonth;
+  if (limit === null) {
+    return { limit: null, used, remaining: null, exhausted: false };
+  }
+  const remaining = Math.max(0, limit - used);
+  return { limit, used, remaining, exhausted: remaining <= 0 };
+}
+
+export function createProformaRequest(params: {
+  userId: string;
+  companyName: string;
+  email: string;
+  phone: string;
+  plan: Exclude<PlanId, 'free_trial'>;
+  cadence: BillingCadence;
+  currency: Currency;
+  notes?: string;
+}): ProformaRequest {
+  const store = loadStore();
+  const reqItem: ProformaRequest = {
+    id: `prf-${crypto.randomUUID().slice(0, 8)}`,
+    reference: `PF-${new Date().getFullYear()}-${String((store.proformaRequests?.length || 0) + 101)}`,
+    userId: params.userId,
+    companyName: params.companyName.trim(),
+    email: params.email.trim(),
+    phone: params.phone.trim(),
+    plan: params.plan,
+    cadence: params.cadence,
+    currency: params.currency,
+    notes: params.notes?.trim() || undefined,
+    createdAt: new Date().toISOString(),
+  };
+  if (!store.proformaRequests) {
+    store.proformaRequests = [];
+  }
+  store.proformaRequests.unshift(reqItem);
+  saveStore(store);
+  return reqItem;
+}
+
+export function redeemPromoCode(
+  userId: string,
+  code: string
+): { user?: StoredUser; activatedPlan?: PlanId; error?: string } {
+  const normalized = code.trim().toUpperCase();
+  const configuredCode = (process.env.ADMIN_PROMO_CODE || 'ADMIN2026').trim().toUpperCase();
+  const enterpriseCode = (process.env.ADMIN_ENTERPRISE_CODE || 'ENT2026').trim().toUpperCase();
+
+  let targetPlan: PlanId | null = null;
+  if (normalized === configuredCode || normalized === 'PRO2026') {
+    targetPlan = 'pro';
+  } else if (normalized === enterpriseCode) {
+    targetPlan = 'enterprise';
+  }
+
+  if (!targetPlan) {
+    return { error: 'INVALID_CODE' };
+  }
+
+  const store = loadStore();
+  const idx = store.users.findIndex((u) => u.id === userId);
+  if (idx === -1) return { error: 'USER_NOT_FOUND' };
+  store.users[idx].plan = targetPlan;
+  saveStore(store);
+  return { user: store.users[idx], activatedPlan: targetPlan };
 }

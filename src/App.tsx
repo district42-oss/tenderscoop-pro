@@ -3,11 +3,20 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnalysisReport } from './components/AnalysisReport';
 import { AuthView } from './components/AuthView';
 import { CompanyProfileView } from './components/CompanyProfileView';
+import { PaywallModal } from './components/PaywallModal';
 import { PricingView } from './components/PricingView';
+import { ProformaModal } from './components/ProformaModal';
 import { ActiveView, Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { UploadDashboard } from './components/UploadDashboard';
-import { CompanyProfile, Language, PlanId, TenderAnalysis, UserAccount } from './types/tender';
+import {
+  CompanyProfile,
+  Language,
+  PLAN_LIMITS,
+  PlanId,
+  TenderAnalysis,
+  UserAccount,
+} from './types/tender';
 import { exportAnalysisToPdf } from './utils/exportPdf';
 
 const TOKEN_STORAGE_KEY = 'tenderscope_auth_token';
@@ -31,6 +40,9 @@ export default function App() {
   const [selectedAnalysisId, setSelectedAnalysisId] = useState<string | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+
+  const [paywallOpen, setPaywallOpen] = useState(false);
+  const [proformaOpen, setProformaOpen] = useState(false);
 
   const handleChangeLang = (next: Language) => {
     setLang(next);
@@ -62,7 +74,7 @@ export default function App() {
           }
         }
 
-        // Default to pre-seeded B2B demo workspace on first visit
+        // Default to pre-seeded B2B workspace (starts on free_trial with 2 free analyses)
         const demoRes = await fetch('/api/auth/demo', { method: 'POST' });
         if (demoRes.ok) {
           const demoData = (await demoRes.json()) as {
@@ -103,6 +115,13 @@ export default function App() {
     () => analyses.find((a) => a.id === selectedAnalysisId) || null,
     [analyses, selectedAnalysisId]
   );
+
+  const quotaExhausted = useMemo(() => {
+    if (!user) return false;
+    const limit = PLAN_LIMITS[user.plan];
+    if (limit === null) return false;
+    return user.analysesUsedThisMonth >= limit;
+  }, [user]);
 
   const handleAuthSuccess = (
     token: string,
@@ -145,10 +164,18 @@ export default function App() {
     }
   };
 
-  const handleAnalysisComplete = (newAnalysis: TenderAnalysis) => {
+  const handleAnalysisComplete = (newAnalysis: TenderAnalysis, updatedUser?: UserAccount) => {
     setAnalyses((prev) => [newAnalysis, ...prev]);
     setSelectedAnalysisId(newAnalysis.id);
     setActiveView('report');
+    if (updatedUser) {
+      setUser(updatedUser);
+      const limit = PLAN_LIMITS[updatedUser.plan];
+      if (limit !== null && updatedUser.analysesUsedThisMonth >= limit) {
+        // Prompt user once their 2nd free analysis completes
+        window.setTimeout(() => setPaywallOpen(true), 1200);
+      }
+    }
   };
 
   const handleProfileSaved = (updatedProfile: CompanyProfile) => {
@@ -157,6 +184,13 @@ export default function App() {
 
   const handlePlanUpdated = (plan: PlanId) => {
     setUser((prev) => (prev ? { ...prev, plan } : prev));
+  };
+
+  const handleNavigate = (view: ActiveView) => {
+    setActiveView(view);
+    if (view === 'upload' && quotaExhausted) {
+      setPaywallOpen(true);
+    }
   };
 
   const handleExportPdf = () => {
@@ -194,7 +228,7 @@ export default function App() {
         lang={lang}
         onChangeLang={handleChangeLang}
         activeView={activeView}
-        onNavigate={setActiveView}
+        onNavigate={handleNavigate}
         analyses={analyses}
         selectedAnalysisId={selectedAnalysisId}
         onSelectAnalysis={(id) => {
@@ -214,10 +248,12 @@ export default function App() {
           lang={lang}
           activeView={activeView}
           selectedAnalysis={selectedAnalysis}
+          user={user}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           onExportPdf={handleExportPdf}
           exportingPdf={exportingPdf}
-          onNewAnalysis={() => setActiveView('upload')}
+          onNewAnalysis={() => handleNavigate('upload')}
+          onGoToPricing={() => setActiveView('pricing')}
         />
 
         <main className="flex-1">
@@ -226,6 +262,8 @@ export default function App() {
               lang={lang}
               companyProfile={user.companyProfile}
               authToken={authToken}
+              quotaExhausted={quotaExhausted}
+              onOpenPaywall={() => setPaywallOpen(true)}
               onEditProfile={() => setActiveView('profile')}
               onAnalysisComplete={handleAnalysisComplete}
             />
@@ -240,6 +278,8 @@ export default function App() {
               lang={lang}
               companyProfile={user.companyProfile}
               authToken={authToken}
+              quotaExhausted={quotaExhausted}
+              onOpenPaywall={() => setPaywallOpen(true)}
               onEditProfile={() => setActiveView('profile')}
               onAnalysisComplete={handleAnalysisComplete}
             />
@@ -259,11 +299,33 @@ export default function App() {
               lang={lang}
               currentPlan={user.plan}
               authToken={authToken}
+              userCompanyName={user.companyProfile.companyName}
+              userEmail={user.email}
               onPlanUpdated={handlePlanUpdated}
+              onAccountUpdated={(updated) => setUser(updated)}
             />
           )}
         </main>
       </div>
+
+      <PaywallModal
+        open={paywallOpen}
+        onClose={() => setPaywallOpen(false)}
+        lang={lang}
+        authToken={authToken}
+        onGoToPricing={() => setActiveView('pricing')}
+        onOpenProforma={() => setProformaOpen(true)}
+        onAccountUpdated={(updated) => setUser(updated)}
+      />
+
+      <ProformaModal
+        open={proformaOpen}
+        onClose={() => setProformaOpen(false)}
+        lang={lang}
+        authToken={authToken}
+        defaultCompanyName={user.companyProfile.companyName}
+        defaultEmail={user.email}
+      />
     </div>
   );
 }

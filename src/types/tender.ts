@@ -4,6 +4,13 @@ export type RiskLevel = 'low' | 'moderate' | 'high';
 export type GoNoGoDecision = 'go' | 'conditional_go' | 'no_go';
 export type AIProviderId = 'gemini' | 'mistral';
 export type PlanId = 'free_trial' | 'pro' | 'enterprise';
+export type BillingCadence = 'monthly' | 'annual';
+
+export const PLAN_LIMITS: Record<PlanId, number | null> = {
+  free_trial: 2,
+  pro: 30,
+  enterprise: null, // Unlimited
+};
 
 export interface AttributionCriterion {
   criterion: string;
@@ -113,7 +120,6 @@ export interface TenderAnalysis {
   executiveSummary: string;
   profileAlignmentNote: string;
   report: SixAxisReport;
-  // Optional localized mirror for demo entries so FR/EN switching translates demo reports seamlessly
   localized?: Partial<Record<Language, {
     title: string;
     sector: string;
@@ -148,4 +154,18 @@ export interface UserAccount {
   avatarUrl?: string;
   analysesUsedThisMonth: number;
   companyProfile: CompanyProfile;
+}
+
+export interface ProformaRequest {
+  id: string;
+  reference: string;
+  userId: string;
+  companyName: string;
+  email: string;
+  phone: string;
+  plan: Exclude<PlanId, 'free_trial'>;
+  cadence: BillingCadence;
+  currency: Currency;
+  notes?: string;
+  createdAt: string;
 }

@@ -1,27 +1,31 @@
 import { Download, Menu, Plus } from 'lucide-react';
 import React from 'react';
 import { getT } from '../i18n/translations';
-import { Language, TenderAnalysis } from '../types/tender';
+import { Language, PLAN_LIMITS, TenderAnalysis, UserAccount } from '../types/tender';
 import { ActiveView } from './Sidebar';
 
 interface TopBarProps {
   lang: Language;
   activeView: ActiveView;
   selectedAnalysis: TenderAnalysis | null;
+  user: UserAccount;
   onOpenMobileSidebar: () => void;
   onExportPdf: () => void;
   exportingPdf: boolean;
   onNewAnalysis: () => void;
+  onGoToPricing: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   lang,
   activeView,
   selectedAnalysis,
+  user,
   onOpenMobileSidebar,
   onExportPdf,
   exportingPdf,
   onNewAnalysis,
+  onGoToPricing,
 }) => {
   const t = getT(lang);
 
@@ -34,6 +38,27 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
     return t.topbar.newAnalysis;
   })();
+
+  const limit = PLAN_LIMITS[user.plan];
+  const remaining = limit === null ? null : Math.max(0, limit - user.analysesUsedThisMonth);
+
+  const quotaLabel = (() => {
+    if (user.plan === 'enterprise') {
+      return t.topbar.enterpriseUnlimited;
+    }
+    if (user.plan === 'pro' && remaining !== null) {
+      return t.topbar.proRemaining.replace('{count}', String(remaining));
+    }
+    if (remaining === 0) {
+      return t.topbar.freeTrialExhausted;
+    }
+    if (remaining === 1) {
+      return t.topbar.freeTrialRemainingSingle;
+    }
+    return t.topbar.freeTrialRemainingPlural.replace('{count}', String(remaining ?? 2));
+  })();
+
+  const isExhausted = remaining !== null && remaining <= 0;
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between gap-8 h-16 px-4 sm:px-8 bg-white border-b border-slate-200 shrink-0">
@@ -52,13 +77,17 @@ export const TopBar: React.FC<TopBarProps> = ({
         </h1>
       </div>
 
-      {/* Zone 2: Minimal Contextual Location */}
-      <div className="hidden md:flex items-center gap-4 text-xs text-slate-500 whitespace-nowrap shrink-0">
-        {activeView === 'report' && selectedAnalysis && (
-          <span>
-            {selectedAnalysis.client} · {selectedAnalysis.estimatedValue}
-          </span>
-        )}
+      {/* Zone 2: Discreet Quota Counter */}
+      <div className="flex items-center min-w-0">
+        <button
+          type="button"
+          onClick={onGoToPricing}
+          className={`text-xs font-medium tabular-nums truncate hover:underline transition-colors whitespace-nowrap ${
+            isExhausted ? 'text-amber-700' : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          {quotaLabel}
+        </button>
       </div>
 
       {/* Zone 3: Single Primary Action */}
